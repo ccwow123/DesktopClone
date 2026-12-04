@@ -37,6 +37,18 @@ dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile
 5. 之后想看分身:双击托盘图标恢复窗口;若程序已退出,再开 DesktopClone,点「启动分身」会重新附着同一个会话
 6. 用完点「**注销分身**」彻底结束(其中所有程序都会被关闭)
 
+## 一键启动到分身(`--run`)
+
+给 exe 加上 `--run "程序或脚本路径"`,程序启动后会自己完成「启动分身」,并在**登录完成后**把该程序/脚本启动到分身里(与「启动程序…」同一条链路):
+
+```sh
+DesktopClone.exe --run "E:\Files\Microsoft-Rewards-Script\run-daily-py.bat"
+```
+
+- 想真正做到「双击一次」:先在「**自动登录**」里保存一次 Windows 账户密码,再建一个指向 `dist\DesktopClone.exe` 的桌面快捷方式,参数填 `--run "脚本路径"`。双击后依次是 UAC 确认 → 自动连接并登录分身 → 在分身里运行脚本。
+- 没有保存凭据也能用:分身会停在登录界面,手动登录后脚本会自动启动。
+- 重复双击会再开一个 DesktopClone 实例并再次启动脚本;若脚本自身有单实例检测(如 Rewards 的 `run-daily.py`),不会真的跑两份。
+
 ## 功能说明(工具栏)
 
 | 按钮 | 作用 |

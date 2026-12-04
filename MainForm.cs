@@ -31,6 +31,7 @@ internal sealed class MainForm : Form
     private readonly RdpClientHost _rdpHost = null!;
     private readonly ChildSessionManager _manager = null!;
     private readonly string? _hostCreationError;
+    private readonly string? _autoRunProgram;
 
     private readonly NotifyIcon _trayIcon;
     private readonly ContextMenuStrip _trayMenu;
@@ -154,9 +155,10 @@ internal sealed class MainForm : Form
         ToolTipText = "设置置顶/置底全局快捷键"
     };
 
-    public MainForm()
+    public MainForm(string? autoRunProgram = null)
     {
         _settings = AppSettings.Load();
+        _autoRunProgram = autoRunProgram;
 
         _trayIconImage = (Icon)SystemIcons.Application.Clone();
         _trayMenu = new ContextMenuStrip();
@@ -314,6 +316,50 @@ internal sealed class MainForm : Form
         {
             _pendingHotkeyWarning = null;
             MessageBox.Show(this, warning, "全局快捷键", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+
+        // --run:启动分身并在登录完成后自动到分身里运行,供桌面快捷方式一键触发。
+        if (!string.IsNullOrWhiteSpace(_autoRunProgram))
+        {
+            StartAutoRunProgramAsync();
+        }
+    }
+
+    private async void StartAutoRunProgramAsync()
+    {
+        if (_manager is null || _hostCreationError is not null || _autoRunProgram is not { Length: > 0 })
+        {
+            return;
+        }
+
+        _startButton.Enabled = false;
+        try
+        {
+            if (!await _manager.StartAsync())
+            {
+                MessageBox.Show(
+                    this,
+                    _manager.LastFailureMessage ?? "桌面分身启动失败,原因未知。",
+                    "自动运行",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error);
+                return;
+            }
+
+            await LaunchAndRecordAsync(_autoRunProgram);
+        }
+        catch (Exception exception)
+        {
+            MessageBox.Show(
+                this,
+                $"自动运行失败:{exception.Message}",
+                "自动运行",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+        }
+        finally
+        {
+            UpdateUi();
         }
     }
 

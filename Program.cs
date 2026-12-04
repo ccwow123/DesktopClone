@@ -3,9 +3,26 @@ namespace DesktopClone;
 internal static class Program
 {
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
-        Application.Run(new MainForm());
+        Application.Run(new MainForm(ReadAutoRunArgument(args)));
+    }
+
+    /// <summary>
+    /// 解析 --run "程序或脚本路径":启动分身并在登录完成后自动到分身里运行。
+    /// 未提供时返回 null,行为与手动启动完全一致。
+    /// </summary>
+    private static string? ReadAutoRunArgument(string[] args)
+    {
+        for (var index = 0; index < args.Length - 1; index++)
+        {
+            if (args[index].Equals("--run", StringComparison.OrdinalIgnoreCase))
+            {
+                return args[index + 1];
+            }
+        }
+
+        return null;
     }
 }
