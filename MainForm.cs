@@ -80,7 +80,8 @@ internal sealed class MainForm : Form
 
     private readonly ToolStripSplitButton _recentButton = new("启动程序…")
     {
-        ToolTipText = "把 exe 以管理员权限启动到分身会话。\n"
+        ToolTipText = "把 exe / bat / cmd 以管理员权限启动到分身会话。\n"
+                      + "脚本会通过 cmd.exe 运行,窗口出现在分身桌面里。\n"
                       + "注意:分身内直接双击需要管理员权限的程序会失败(Windows 子会话不支持 UAC 提权),"
                       + "这类程序请统一用本按钮启动。",
         Enabled = false
@@ -136,6 +137,11 @@ internal sealed class MainForm : Form
     private readonly ToolStripDropDownButton _resolutionButton = new("分辨率")
     {
         ToolTipText = "分身桌面分辨率,默认跟随本机主显示器的原始分辨率;改动会触发自动重连"
+    };
+
+    private readonly ToolStripButton _autoLoginButton = new("自动登录")
+    {
+        ToolTipText = "保存 Windows 账户密码，启动分身时自动登录（不写配置文件）"
     };
 
     private readonly ToolStripButton _aboutButton = new("关于")
@@ -234,6 +240,7 @@ internal sealed class MainForm : Form
             _manager.SetSmartSizing(_sizingButton.Checked));
         _resolutionButton.DropDownOpening += (_, _) => RebuildResolutionMenu();
         _hotkeyButton.DropDownOpening += (_, _) => RebuildHotkeyMenu();
+        _autoLoginButton.Click += (_, _) => ShowCredentialDialog();
         _aboutButton.Click += OnAboutClicked;
 
         _toolStrip.Items.AddRange(
@@ -258,6 +265,7 @@ internal sealed class MainForm : Form
             _resolutionButton,
             new ToolStripSeparator(),
             _hotkeyButton,
+            _autoLoginButton,
             _aboutButton
         ]);
         RebuildRecentMenu();
@@ -545,8 +553,10 @@ internal sealed class MainForm : Form
     {
         using var dialog = new OpenFileDialog
         {
-            Title = "选择要在分身中启动的程序",
-            Filter = "程序 (*.exe)|*.exe",
+            Title = "选择要在分身中启动的程序或脚本",
+            Filter = "可启动 (*.exe;*.bat;*.cmd)|*.exe;*.bat;*.cmd"
+                     + "|程序 (*.exe)|*.exe"
+                     + "|脚本 (*.bat;*.cmd)|*.bat;*.cmd",
             CheckFileExists = true
         };
         if (dialog.ShowDialog(this) != DialogResult.OK)
@@ -613,6 +623,14 @@ internal sealed class MainForm : Form
         // 置顶窗口的 owned dialog 必须同样置顶,否则会被主窗口盖住而无法操作。
         var topMost = TopMost;
         using var dialog = new AboutDialog { TopMost = topMost };
+        dialog.ShowDialog(this);
+    }
+
+    private void ShowCredentialDialog()
+    {
+        // 置顶窗口的 owned dialog 必须同样置顶,否则会被主窗口盖住而无法操作。
+        var topMost = TopMost;
+        using var dialog = new CredentialDialog { TopMost = topMost };
         dialog.ShowDialog(this);
     }
 

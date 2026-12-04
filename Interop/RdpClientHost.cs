@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
+using DesktopClone.Services;
 
 namespace DesktopClone.Interop;
 
@@ -127,6 +128,20 @@ internal sealed class RdpClientHost : AxHost
             TrySetExtendedProperty(extendedSettings, "EnableZoom", true);
             extendedSettings.set_Property("ConnectToChildSession", ref connectToChildSession);
         });
+
+        // 自动登录：若已保存凭据，在 Connect 前填入 RDP 控件。
+        // 凭据只保存在 Windows 凭据管理器，不写入 settings.json。
+        if (DesktopTwinCredential.TryGetCredentials(out var account, out var password))
+        {
+            var (domain, username) = SplitAccount(account);
+            RunComStep("应用自动登录凭据", () =>
+            {
+                SetComProperty(client, "Domain", domain);
+                SetComProperty(client, "UserName", username);
+                var nonScriptable = (IMsRdpClientNonScriptable)client;
+                nonScriptable.put_ClearTextPassword(password);
+            });
+        }
 
         _connectAttemptInProgress = true;
         _failureReported = false;
@@ -551,6 +566,16 @@ internal sealed class RdpClientHost : AxHost
     #endregion
 
     #region late-binding COM 辅助
+
+    /// <summary>把 "域\用户名" 拆成 RDP 控件需要的 Domain / UserName；无反斜杠时域留空。</summary>
+    private static (string Domain, string UserName) SplitAccount(string account)
+    {
+        var value = account.Trim();
+        var separator = value.LastIndexOf('\\');
+        return separator < 0
+            ? (string.Empty, value)
+            : (value[..separator], value[(separator + 1)..]);
+    }
 
     private object GetRequiredOcx()
     {

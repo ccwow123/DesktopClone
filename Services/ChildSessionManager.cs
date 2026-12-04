@@ -221,7 +221,7 @@ internal sealed class ChildSessionManager : IDisposable
         return activeSessionId;
     }
 
-    /// <summary>以管理员权限把指定 exe 启动到分身会话中(临时计划任务实现)。</summary>
+    /// <summary>以管理员权限把指定 exe / bat / cmd 启动到分身会话中(临时计划任务实现)。</summary>
     public async Task LaunchProgramAsync(string executablePath)
     {
         ThrowIfDisposed();
@@ -612,7 +612,13 @@ internal sealed class ChildSessionManager : IDisposable
 
             actionObject = taskDefinition.Actions.Create(0);   // TASK_ACTION_EXEC
             dynamic action = actionObject;
-            action.Path = executablePath;
+            var (programPath, programArguments) = ResolveProgram(executablePath);
+            action.Path = programPath;
+            if (programArguments.Length > 0)
+            {
+                action.Arguments = programArguments;
+            }
+
             action.WorkingDirectory = Path.GetDirectoryName(executablePath)
                                       ?? Environment.CurrentDirectory;
 
@@ -664,6 +670,23 @@ internal sealed class ChildSessionManager : IDisposable
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// 计划任务的动作必须是可执行文件,批处理/命令脚本交给 cmd.exe /c 运行。
+    /// 路径用双层引号包裹,兼容含空格或特殊字符的目录(cmd 会剥掉最外层引号)。
+    /// </summary>
+    private static (string Program, string Arguments) ResolveProgram(string executablePath)
+    {
+        var extension = Path.GetExtension(executablePath);
+        if (!extension.Equals(".bat", StringComparison.OrdinalIgnoreCase)
+            && !extension.Equals(".cmd", StringComparison.OrdinalIgnoreCase))
+        {
+            return (executablePath, string.Empty);
+        }
+
+        var commandInterpreter = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+        return (commandInterpreter, $"/c \"\"{executablePath}\"\"");
     }
 
     #endregion
