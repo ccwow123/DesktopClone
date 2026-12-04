@@ -32,6 +32,7 @@ internal sealed class MainForm : Form
     private readonly ChildSessionManager _manager = null!;
     private readonly string? _hostCreationError;
     private readonly string? _autoRunProgram;
+    private readonly bool _startInTray;
 
     private readonly NotifyIcon _trayIcon;
     private readonly ContextMenuStrip _trayMenu;
@@ -155,10 +156,11 @@ internal sealed class MainForm : Form
         ToolTipText = "设置置顶/置底全局快捷键"
     };
 
-    public MainForm(string? autoRunProgram = null)
+    public MainForm(string? autoRunProgram = null, bool startInTray = false)
     {
         _settings = AppSettings.Load();
         _autoRunProgram = autoRunProgram;
+        _startInTray = startInTray;
 
         _trayIconImage = (Icon)SystemIcons.Application.Clone();
         _trayMenu = new ContextMenuStrip();
@@ -346,7 +348,16 @@ internal sealed class MainForm : Form
                 return;
             }
 
-            await LaunchAndRecordAsync(_autoRunProgram);
+            if (!await LaunchAndRecordAsync(_autoRunProgram))
+            {
+                return;
+            }
+
+            if (_startInTray)
+            {
+                EnterTrayMode(
+                    $"已在分身中启动 {Path.GetFileName(_autoRunProgram)},双击托盘图标可查看画面。");
+            }
         }
         catch (Exception exception)
         {
@@ -447,7 +458,7 @@ internal sealed class MainForm : Form
         }
     }
 
-    private void EnterTrayMode()
+    private void EnterTrayMode(string? notification = null)
     {
         if (_inTrayMode || IsDisposed)
         {
@@ -470,6 +481,14 @@ internal sealed class MainForm : Form
         SaveWindowBounds();
         Hide();
         _trayIcon.Visible = true;
+
+        if (notification is not null)
+        {
+            // 一键启动收进托盘:用调用方的文案,并跳过首次托盘的通用提示,避免两条气泡互相覆盖。
+            _trayHintShown = true;
+            _trayIcon.ShowBalloonTip(5000, "桌面分身", notification, ToolTipIcon.Info);
+            return;
+        }
 
         if (!_trayHintShown)
         {
@@ -623,8 +642,9 @@ internal sealed class MainForm : Form
         await LaunchAndRecordAsync(path);
     }
 
-    private async Task LaunchAndRecordAsync(string path)
+    private async Task<bool> LaunchAndRecordAsync(string path)
     {
+        var launched = false;
         try
         {
             await _manager.LaunchProgramAsync(path);
@@ -637,6 +657,7 @@ internal sealed class MainForm : Form
 
             _settings.Save();
             RebuildRecentMenu();
+            launched = true;
         }
         catch (Exception exception)
         {
@@ -649,6 +670,7 @@ internal sealed class MainForm : Form
         }
 
         UpdateUi();
+        return launched;
     }
 
     private void OnTopmostChanged(object? sender, EventArgs e)

@@ -6,7 +6,7 @@ internal static class Program
     private static void Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
-        Application.Run(new MainForm(ReadAutoRunArgument(args)));
+        Application.Run(new MainForm(ReadAutoRunArgument(args), HasSwitch(args, "--tray")));
     }
 
     /// <summary>
@@ -24,5 +24,19 @@ internal static class Program
         }
 
         return null;
+    }
+
+    /// <summary>是否存在开关参数(如 --tray)。</summary>
+    private static bool HasSwitch(string[] args, string name)
+    {
+        foreach (var argument in args)
+        {
+            if (argument.Equals(name, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }
