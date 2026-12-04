@@ -221,7 +221,10 @@ internal sealed class ChildSessionManager : IDisposable
         return activeSessionId;
     }
 
-    /// <summary>以管理员权限把指定 exe / bat / cmd 启动到分身会话中(临时计划任务实现)。</summary>
+    /// <summary>
+    /// 以管理员权限把指定 exe / bat / cmd 启动到分身会话中。
+    /// 每个程序使用一个固定名字的隐藏计划任务,任务保留下来供「程序管理」判断运行状态。
+    /// </summary>
     public async Task LaunchProgramAsync(string executablePath)
     {
         ThrowIfDisposed();
@@ -236,7 +239,7 @@ internal sealed class ChildSessionManager : IDisposable
 
         _lastOperation = $"正在以管理员权限在分身中启动 {Path.GetFileName(fullPath)}…";
         RefreshState();
-        await Task.Run(() => LaunchViaTemporaryTask(sessionId, fullPath));
+        await Task.Run(() => LaunchProgramInSession(sessionId, fullPath));
         _lastOperation = $"已在分身会话 {sessionId} 中启动 {Path.GetFileName(fullPath)}";
         RefreshState();
     }
@@ -559,7 +562,7 @@ internal sealed class ChildSessionManager : IDisposable
 
     #region 向分身启动程序
 
-    private static void LaunchViaTemporaryTask(uint sessionId, string executablePath)
+    private static void LaunchProgramInSession(uint sessionId, string executablePath)
     {
         var actualSessionId = ChildSessionApi.TryGetChildSessionId();
         if (actualSessionId != sessionId)
@@ -570,7 +573,7 @@ internal sealed class ChildSessionManager : IDisposable
 
         var schedulerType = Type.GetTypeFromProgID("Schedule.Service")
             ?? throw new InvalidOperationException("系统未提供任务计划程序 COM 服务。");
-        var taskName = $"DesktopClone-Launch-{Guid.NewGuid():N}";
+        var taskName = ProgramTasks.BuildName(executablePath);
         string accountName;
         using (var identity = WindowsIdentity.GetCurrent())
         {
@@ -581,9 +584,8 @@ internal sealed class ChildSessionManager : IDisposable
         object? rootFolderObject = null;
         object? taskDefinitionObject = null;
         object? actionObject = null;
-        object? registeredTaskObject = null;
+        object? taskObject = null;
         object? runningTaskObject = null;
-        var taskRegistered = false;
 
         try
         {
@@ -594,46 +596,60 @@ internal sealed class ChildSessionManager : IDisposable
 
             rootFolderObject = scheduler.GetFolder("\\");
             dynamic rootFolder = rootFolderObject;
-            taskDefinitionObject = scheduler.NewTask(0);
-            dynamic taskDefinition = taskDefinitionObject;
 
-            taskDefinition.RegistrationInfo.Author = "DesktopClone";
-            taskDefinition.RegistrationInfo.Description =
-                $"临时在分身会话 {sessionId} 中启动 {Path.GetFileName(executablePath)}";
-            taskDefinition.Settings.Enabled = true;
-            taskDefinition.Settings.Hidden = true;
-            taskDefinition.Settings.AllowDemandStart = true;
-            taskDefinition.Settings.DisallowStartIfOnBatteries = false;
-            taskDefinition.Settings.StopIfGoingOnBatteries = false;
-            taskDefinition.Settings.ExecutionTimeLimit = "PT0S";
-            taskDefinition.Principal.UserId = accountName;
-            taskDefinition.Principal.LogonType = 3;   // TASK_LOGON_INTERACTIVE_TOKEN
-            taskDefinition.Principal.RunLevel = 1;    // TASK_RUNLEVEL_HIGHEST
-
-            actionObject = taskDefinition.Actions.Create(0);   // TASK_ACTION_EXEC
-            dynamic action = actionObject;
-            var (programPath, programArguments) = ResolveProgram(executablePath);
-            action.Path = programPath;
-            if (programArguments.Length > 0)
+            // 每个程序固定一个隐藏任务:程序管理面板靠它的运行状态判断程序是否还在跑。
+            try
             {
-                action.Arguments = programArguments;
+                taskObject = rootFolder.GetTask(taskName);
+            }
+            catch (FileNotFoundException)
+            {
+                taskObject = null;
             }
 
-            action.WorkingDirectory = Path.GetDirectoryName(executablePath)
-                                      ?? Environment.CurrentDirectory;
+            if (taskObject is null)
+            {
+                taskDefinitionObject = scheduler.NewTask(0);
+                dynamic taskDefinition = taskDefinitionObject;
 
-            registeredTaskObject = rootFolder.RegisterTaskDefinition(
-                taskName,
-                taskDefinitionObject,
-                2,            // TASK_CREATE
-                accountName,
-                null,
-                3,            // TASK_LOGON_INTERACTIVE_TOKEN
-                null);
-            taskRegistered = true;
+                taskDefinition.RegistrationInfo.Author = "DesktopClone";
+                taskDefinition.RegistrationInfo.Description =
+                    $"由 DesktopClone 在分身会话中启动 {Path.GetFileName(executablePath)}(程序管理使用,请勿删除)";
+                taskDefinition.Settings.Enabled = true;
+                taskDefinition.Settings.Hidden = true;
+                taskDefinition.Settings.AllowDemandStart = true;
+                taskDefinition.Settings.DisallowStartIfOnBatteries = false;
+                taskDefinition.Settings.StopIfGoingOnBatteries = false;
+                taskDefinition.Settings.ExecutionTimeLimit = "PT0S";
+                taskDefinition.Settings.MultipleInstances = 0;   // TASK_INSTANCES_PARALLEL:允许再开一个
+                taskDefinition.Principal.UserId = accountName;
+                taskDefinition.Principal.LogonType = 3;   // TASK_LOGON_INTERACTIVE_TOKEN
+                taskDefinition.Principal.RunLevel = 1;    // TASK_RUNLEVEL_HIGHEST
 
-            dynamic registeredTask = registeredTaskObject;
-            runningTaskObject = registeredTask.RunEx(
+                actionObject = taskDefinition.Actions.Create(0);   // TASK_ACTION_EXEC
+                dynamic action = actionObject;
+                var (programPath, programArguments) = ResolveProgram(executablePath);
+                action.Path = programPath;
+                if (programArguments.Length > 0)
+                {
+                    action.Arguments = programArguments;
+                }
+
+                action.WorkingDirectory = Path.GetDirectoryName(executablePath)
+                                          ?? Environment.CurrentDirectory;
+
+                taskObject = rootFolder.RegisterTaskDefinition(
+                    taskName,
+                    taskDefinitionObject,
+                    6,            // TASK_CREATE_OR_UPDATE
+                    accountName,
+                    null,
+                    3,            // TASK_LOGON_INTERACTIVE_TOKEN
+                    null);
+            }
+
+            dynamic task = taskObject;
+            runningTaskObject = task.RunEx(
                 null,
                 0x4,      // TASK_RUN_USE_SESSION:在指定会话中启动
                 unchecked((int)sessionId),
@@ -645,22 +661,10 @@ internal sealed class ChildSessionManager : IDisposable
         }
         finally
         {
-            if (taskRegistered && rootFolderObject is not null)
-            {
-                try
-                {
-                    dynamic rootFolder = rootFolderObject;
-                    rootFolder.DeleteTask(taskName, 0);
-                }
-                catch (COMException)
-                {
-                    // 任务清理失败不应影响已经启动的目标程序。
-                }
-            }
-
+            // 任务本身保留(供程序管理判断运行状态),只释放 COM 引用。
             foreach (var comObject in new[]
                      {
-                         runningTaskObject, registeredTaskObject, actionObject,
+                         runningTaskObject, taskObject, actionObject,
                          taskDefinitionObject, rootFolderObject, schedulerObject
                      })
             {

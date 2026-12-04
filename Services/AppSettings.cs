@@ -26,6 +26,11 @@ internal sealed class AppSettings
     public int DesktopHeight { get; set; }
     public List<string> RecentPrograms { get; set; } = [];
 
+    /// <summary>「程序管理」面板的历史记录:由本工具在分身中启动过的程序(最多 <see cref="MaxProgramHistory"/> 条)。</summary>
+    public List<ProgramRecord> ProgramHistory { get; set; } = [];
+
+    public const int MaxProgramHistory = 20;
+
     private static string SettingsPath =>
         Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
@@ -70,4 +75,41 @@ internal sealed class AppSettings
             // 保存失败不影响运行。
         }
     }
+
+    /// <summary>加入历史但不改最后启动时间(用于「添加程序…」);已存在则直接返回。</summary>
+    public ProgramRecord EnsureProgram(string fullPath)
+    {
+        var record = ProgramHistory.FirstOrDefault(item => SamePath(item.Path, fullPath));
+        if (record is null)
+        {
+            record = new ProgramRecord { Path = fullPath };
+            ProgramHistory.Add(record);
+        }
+
+        return record;
+    }
+
+    /// <summary>记录一次启动:写入历史、刷新最后启动时间,并淘汰超出上限的旧记录。</summary>
+    public void TouchProgram(string fullPath)
+    {
+        var record = EnsureProgram(fullPath);
+        record.LastLaunchedAt = DateTime.Now;
+        if (ProgramHistory.Count <= MaxProgramHistory)
+        {
+            return;
+        }
+
+        var keep = ProgramHistory
+            .OrderByDescending(item => item.LastLaunchedAt ?? DateTime.MinValue)
+            .Take(MaxProgramHistory)
+            .ToList();
+        ProgramHistory.Clear();
+        ProgramHistory.AddRange(keep);
+    }
+
+    public void RemoveProgram(string fullPath) =>
+        ProgramHistory.RemoveAll(item => SamePath(item.Path, fullPath));
+
+    private static bool SamePath(string left, string right) =>
+        string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
 }

@@ -33,6 +33,7 @@ internal sealed class MainForm : Form
     private readonly string? _hostCreationError;
     private readonly string? _autoRunProgram;
     private readonly bool _startInTray;
+    private ProgramManagerForm? _programManagerForm;
 
     private readonly NotifyIcon _trayIcon;
     private readonly ContextMenuStrip _trayMenu;
@@ -86,6 +87,12 @@ internal sealed class MainForm : Form
                       + "脚本会通过 cmd.exe 运行,窗口出现在分身桌面里。\n"
                       + "注意:分身内直接双击需要管理员权限的程序会失败(Windows 子会话不支持 UAC 提权),"
                       + "这类程序请统一用本按钮启动。",
+        Enabled = false
+    };
+
+    private readonly ToolStripButton _programManagerButton = new("程序管理")
+    {
+        ToolTipText = "查看本工具在分身中启动过的程序,导出一键启动快捷方式",
         Enabled = false
     };
 
@@ -230,6 +237,7 @@ internal sealed class MainForm : Form
         _logoffButton.Click += OnLogoffClicked;
         _recentButton.ButtonClick += OnLaunchProgramClicked;
         _recentButton.DropDownItemClicked += OnRecentItemClicked;
+        _programManagerButton.Click += OnProgramManagerClicked;
         _watchButton.CheckedChanged += (_, _) => SafeManagerCall(() =>
             _manager.SetWatchMode(_watchButton.Checked));
         _muteButton.CheckedChanged += (_, _) => SafeManagerCall(() =>
@@ -254,6 +262,7 @@ internal sealed class MainForm : Form
             _logoffButton,
             new ToolStripSeparator(),
             _recentButton,
+            _programManagerButton,
             new ToolStripSeparator(),
             _watchButton,
             _muteButton,
@@ -642,7 +651,20 @@ internal sealed class MainForm : Form
         await LaunchAndRecordAsync(path);
     }
 
-    private async Task<bool> LaunchAndRecordAsync(string path)
+    private void OnProgramManagerClicked(object? sender, EventArgs e)
+    {
+        if (_programManagerForm is { IsDisposed: false })
+        {
+            _programManagerForm.Activate();
+            return;
+        }
+
+        _programManagerForm = new ProgramManagerForm(_manager, _settings, LaunchAndRecordAsync);
+        _programManagerForm.FormClosed += (_, _) => _programManagerForm = null;
+        _programManagerForm.Show(this);
+    }
+
+    private async Task<bool> LaunchAndRecordAsync(string path, IWin32Window? owner = null)
     {
         var launched = false;
         try
@@ -655,6 +677,7 @@ internal sealed class MainForm : Form
                 _settings.RecentPrograms.RemoveRange(MaxRecentPrograms, _settings.RecentPrograms.Count - MaxRecentPrograms);
             }
 
+            _settings.TouchProgram(Path.GetFullPath(path));
             _settings.Save();
             RebuildRecentMenu();
             launched = true;
@@ -662,7 +685,7 @@ internal sealed class MainForm : Form
         catch (Exception exception)
         {
             MessageBox.Show(
-                this,
+                owner ?? this,
                 $"启动失败:{exception.Message}",
                 "启动程序",
                 MessageBoxButtons.OK,
@@ -1004,6 +1027,7 @@ internal sealed class MainForm : Form
         _disconnectButton.Enabled = connected;
         _logoffButton.Enabled = hasSession;
         _recentButton.Enabled = hasSession;
+        _programManagerButton.Enabled = true;
         _winDButton.Enabled = connected;
         _winTabButton.Enabled = connected;
     }
